@@ -1,0 +1,35 @@
+name: ygm_croches
+description: Gestão do ateliê YGM Croches – pedidos, orçamentos, materiais e financeiro, offline.
+publish_to: none
+
+# Versão local. No CI: --build-name=<ygmVersaoBase>.<execução> e --build-number=100+<execução>.
+version: 0.3.0+2
+
+environment:
+  sdk: ^3.13.0
+  flutter: ">=3.47.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.13.0
+  sqflite: ^2.4.6
+  path: ^1.9.1
+  path_provider: ^2.1.6
+  shared_preferences: ^2.5.6
+  workmanager: ^0.10.10
+  flutter_local_notifications: ^23.0.4
+  url_launcher: ^6.3.3
+  file_picker: ^13.5.0
+  crypto: ^3.0.8
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  sqflite_common_ffi: ^2.4.7
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/logo.jpg

@@ -1,0 +1,143 @@
+name: Flutter
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: flutter-${{ github.ref }}
+  cancel-in-progress: false
+
+# Repositório público: o token do workflow só lê, exceto no job que publica a Release.
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version-code: ${{ steps.versao.outputs.code }}
+      version-name: ${{ steps.versao.outputs.name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.2
+          channel: stable
+          cache: true
+      - name: Dependências
+        run: flutter pub get
+      - name: Análise
+        run: flutter analyze --no-fatal-infos
+      - name: Testes
+        run: flutter test --reporter expanded
+      - uses: actions/upload-artifact@v4
+        with:
+          name: capturas-de-tela
+          path: build/capturas/
+      - name: Versão
+        id: versao
+        run: |
+          # versionCode sempre crescente (o Android só atualiza para um número maior).
+          CODE=$((100 + GITHUB_RUN_NUMBER))
+          BASE=$(sed -n 's/^ygmVersaoBase=//p' android/gradle.properties)
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            NAME="$BASE.$GITHUB_RUN_NUMBER"
+          else
+            NAME="$BASE.$GITHUB_RUN_NUMBER-dev"
+          fi
+          echo "YGM_VERSION_CODE=$CODE" >> "$GITHUB_ENV"
+          echo "YGM_VERSION_NAME=$NAME" >> "$GITHUB_ENV"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+      - name: Chave de assinatura
+        # A chave NÃO fica no repositório: vem do segredo YGM_KEYSTORE_BASE64 (o .p12 em base64) e
+        # é gravada só na pasta temporária do runner. PRs de forks não recebem segredos.
+        env:
+          YGM_KEYSTORE_BASE64: ${{ secrets.YGM_KEYSTORE_BASE64 }}
+          TEM_SENHA: ${{ secrets.YGM_KEYSTORE_PASSWORD != '' }}
+        run: |
+          if [ -n "$YGM_KEYSTORE_BASE64" ] && [ "$TEM_SENHA" = "true" ]; then
+            CHAVE="$RUNNER_TEMP/ygm-release.p12"
+            printf '%s' "$YGM_KEYSTORE_BASE64" | base64 -d > "$CHAVE"
+            chmod 600 "$CHAVE"
+            echo "YGM_KEYSTORE=$CHAVE" >> "$GITHUB_ENV"
+            echo "YGM_ASSINAR=true" >> "$GITHUB_ENV"
+          else
+            echo "YGM_ASSINAR=false" >> "$GITHUB_ENV"
+          fi
+      - name: APK
+        env:
+          YGM_KEYSTORE_PASSWORD: ${{ secrets.YGM_KEYSTORE_PASSWORD }}
+        run: |
+          flutter build apk --release \
+            --build-number="$YGM_VERSION_CODE" \
+            --build-name="$YGM_VERSION_NAME" \
+            --dart-define=YGM_REPO_VERSOES="$GITHUB_REPOSITORY"
+      - name: Apagar a chave do runner
+        if: always()
+        run: rm -f "$RUNNER_TEMP/ygm-release.p12"
+      - name: Conferir assinatura e pacote
+        run: |
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          "$BT/aapt2" dump badging "$APK" | head -1
+          "$BT/aapt2" dump badging "$APK" | head -1 | grep -q "name='br.com.ygmcroches' versionCode='$YGM_VERSION_CODE'" \
+            || { echo "::error::APK com pacote ou versionCode errado"; exit 1; }
+          CERT=$("$BT/apksigner" verify --print-certs "$APK" | grep 'certificate DN')
+          echo "$CERT"
+          if [ "$YGM_ASSINAR" = "true" ]; then
+            echo "$CERT" | grep -q 'CN=YGM Croches' || { echo "::error::APK não foi assinado com a chave YGM"; exit 1; }
+          else
+            echo "::warning::Segredos YGM_KEYSTORE_BASE64/YGM_KEYSTORE_PASSWORD ausentes: APK assinado com chave de debug (não instale este APK no celular)."
+          fi
+          echo "assinado=$YGM_ASSINAR" > build/app/outputs/flutter-apk/assinatura.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ygm-croches-apk
+          path: |
+            build/app/outputs/flutter-apk/app-release.apk
+            build/app/outputs/flutter-apk/assinatura.txt
+
+  publicar:
+    # Todo push na main (por exemplo, o merge de um PR) publica uma Release NESTE repositório.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      YGM_VERSION_CODE: ${{ needs.build.outputs.version-code }}
+      YGM_VERSION_NAME: ${{ needs.build.outputs.version-name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ygm-croches-apk
+          path: apk
+      - name: Publicar versão
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          grep -q '^assinado=true$' apk/assinatura.txt \
+            || { echo "::error::APK sem a chave YGM (faltam os segredos YGM_KEYSTORE_BASE64/YGM_KEYSTORE_PASSWORD): não publico."; exit 1; }
+          TAG="v$YGM_VERSION_NAME"
+          ARQ="ygm-croches-$YGM_VERSION_NAME.apk"
+          cp apk/app-release.apk "$ARQ"
+          # Notas da versão = mensagem do commit publicado (num merge de PR, o título do PR), sem as linhas de coautoria.
+          if git log -1 --format=%s | grep -q '^Merge pull request'; then FORMATO=%b; else FORMATO=%B; fi
+          NOTAS=$(git log -1 --format="$FORMATO" | grep -vE '^(Co-Authored-By|Claude-Session|Signed-off-by):' || true)
+          [ -n "${NOTAS//[[:space:]]/}" ] || NOTAS="Melhorias e correções."
+          jq -n \
+            --argjson versionCode "$YGM_VERSION_CODE" \
+            --arg versionName "$YGM_VERSION_NAME" \
+            --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$ARQ" \
+            --arg sha256 "$(sha256sum "$ARQ" | cut -d' ' -f1)" \
+            --arg notas "$NOTAS" \
+            '{versionCode: $versionCode, versionName: $versionName, url: $url, sha256: $sha256, notas: $notas}' > latest.json
+          cat latest.json
+          gh release create "$TAG" "$ARQ" latest.json --target "$GITHUB_SHA" --title "YGM Croches $YGM_VERSION_NAME" --notes "$NOTAS" --latest

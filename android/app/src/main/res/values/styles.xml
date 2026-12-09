@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="chocolate">#FF2A150D</color>
+    <!-- Tela enquanto o Flutter inicia: fundo chocolate da marca. -->
+    <style name="LaunchTheme" parent="@android:style/Theme.Black.NoTitleBar">
+        <item name="android:windowBackground">@drawable/launch_background</item>
+        <item name="android:statusBarColor">@color/chocolate</item>
+        <item name="android:navigationBarColor">@color/chocolate</item>
+    </style>
+    <style name="NormalTheme" parent="@android:style/Theme.Black.NoTitleBar">
+        <item name="android:windowBackground">@color/chocolate</item>
+        <item name="android:statusBarColor">@color/chocolate</item>
+        <item name="android:navigationBarColor">@color/chocolate</item>
+    </style>
+</resources>

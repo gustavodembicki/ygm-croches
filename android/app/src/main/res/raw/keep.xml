@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- O ícone da notificação é usado só pelo Dart (pelo nome): não deixe o encolhimento de recursos removê-lo. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="@drawable/ic_notificacao" />
